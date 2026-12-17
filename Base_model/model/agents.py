@@ -13,17 +13,7 @@ ResidentGroup         A group of residents who live at the same junction and dec
 choose_water_point()  Calls agent_functions.choose_water_point.
 collect_water()       Calls agent_functions.collect_water.
 learn_from_contacts() Calls agent_functions.learn_from_contacts.
-Municipality          A placeholder that observes the city. Use it as an example when
-                      defining, creating and activating another agent type.
-observe_city()        Calls agent_functions.observe_city.
-
-The model in model.py creates the resident groups. During each step, it calls their three
-rules in the order listed above. Mesa calls a rule by its method name, so each rule needs
-a one-line method in the class.
-
-Each resident group has one profile, such as "elderly". The parameter people_per_group
-sets the target number of residents per group. The supplied profiles differ only in how
-far they can walk.
+Municipality          A placeholder that observes the cityxqqecwecew
 
 In a resident group's methods, self refers to that group. The attribute self.model gives
 access to the model shared by all groups. Comments starting with "Mesa:" explain the Mesa
