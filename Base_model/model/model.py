@@ -15,10 +15,10 @@ WaterAccessModel        This class sets up the model and runs it one step at a t
   step()                This method runs one step. Read it first.
   open_water_point()    This method adds a public water point during a run.
 
-The model has two agent types: resident groups and one placeholder municipality. The
-municipality only observes the city and shows how to build another agent type. There are
-no water-utility or repair-crew agents. Repairs follow a schedule. Walking takes no model
-time, but a distance limit determines which points each group can reach.
+The model has resident groups, one WaterDistributor per public water point, and one
+placeholder municipality. The municipality only observes the city. Water distributors
+allocate point supply to groups in request order. Repairs follow a schedule. Walking takes
+no model time, but a distance limit determines which points each group can reach.
 
 Lines that use Mesa have comments starting with "Mesa:". See "Mesa tools used in the code"
 in README.md for the full list of Mesa tools used here.
@@ -33,7 +33,7 @@ from mesa.discrete_space import Network  # Mesa: A Network space has one cell pe
 # the engine folder. You are not expected to change these files.
 from engine.infrastructure import Infrastructure
 from model import model_functions  # The set-up steps and calculations are in this file.
-from model.agents import Municipality, ResidentGroup  # The agents are defined in agents.py.
+from model.agents import Municipality, ResidentGroup, WaterAgent  # The agents are defined in agents.py.
 
 # =========================================================================================
 # The resident profiles
@@ -74,6 +74,12 @@ class WaterAccessModel(Model):
         collect_group_data=False,
         profiles=DEFAULT_PROFILES,
         water_need_litres_per_person_per_day=15,
+        use_distributors=False,
+        distribution_policy=1,
+        prioritise_elderly=False,
+        flow_allocation_table=None,
+        storage_capacity_litres_per_person=0,
+        initial_storage_litres_per_person=0,
         rng=None,
     ):
         """Store the parameters, load the water network and create the resident groups."""
@@ -97,6 +103,7 @@ class WaterAccessModel(Model):
         # This sets the fraction of breakable pipes damaged at the start, from 0 to 1.
         self.broken_pipe_fraction = broken_pipe_fraction
         # All broken pipes are repaired after this many days. None keeps them broken.
+        self.redirected_groups_this_tick = 0
         self.recovery_days = recovery_days
         self.share_information = share_information  # If True, groups learn from contacts daily.
         # This sets the maximum number of public water points per district.
@@ -117,7 +124,13 @@ class WaterAccessModel(Model):
         # This sets emergency water need in litres per person per day. Groups read it
         # through self.model.water_need_litres_per_person_per_day.
         self.water_need_litres_per_person_per_day = water_need_litres_per_person_per_day
+        self.use_distributors = use_distributors
+        self.distribution_policy = distribution_policy
+        self.prioritise_elderly = prioritise_elderly
+        self.flow_allocation_table = flow_allocation_table
 
+        self.storage_capacity_litres_per_person = storage_capacity_litres_per_person
+        self.initial_storage_litres_per_person = initial_storage_litres_per_person
         # ---------------------------------------------------------------------------------
         # Attributes of the model (derived or fixed)
         # ---------------------------------------------------------------------------------
@@ -185,11 +198,51 @@ class WaterAccessModel(Model):
         )
         # This is the number of pipes that are still broken.
         self.broken_pipe_count = len(self.infrastructure.broken_pipes)
+        # Create one WaterAgent for each public water point
+        self.distributors = {}
 
+        for point in self.infrastructure.water_points:
+            self.distributors[point] = WaterAgent(self, point)
         # SET-UP 8: The model tells Mesa which values to record.
         self.datacollector = model_functions.set_up_data_collection(self)
         # Mesa: collect() saves the starting state as one row, before any water is used.
         self.datacollector.collect(self)
+
+    def run_distributor_allocation(self):
+        """Coordinate water requests, allocation and redirection."""
+
+        # Reset the redirection counter
+        self.redirected_groups_this_tick = 0
+
+        # 1. Reset distributors and read current supply
+        for point, distributor in self.distributors.items():
+            flow = self.infrastructure.current_point_flow_litres_per_hour[point]
+            distributor.start_tick(flow)
+
+        # 2. Residents check water at home and submit requests
+        self.groups.do("check_home_water")
+
+        # 3. Calculate policy-dependent permitted amounts
+        for distributor in self.distributors.values():
+            distributor.prepare_queue()
+
+        # 4. Allocate water locally
+        for distributor in self.distributors.values():
+            distributor.allocate_locally()
+
+        # 5. Cooperation between distributors
+        pending = [
+            d for d in self.distributors.values()
+            if d.unserved_groups
+        ]
+
+        self.random.shuffle(pending)
+
+        for distributor in pending:
+            distributor.redirect_unserved()
+
+        # 6. Residents update water consumption and storage
+        self.groups.do("finish_visit")
 
     def step(self):  # Mesa: The run_for() method calls step() once for every time unit.
         """Run one step: supply, decide, collect, learn, summarise, observe and repair."""
@@ -208,14 +261,11 @@ class WaterAccessModel(Model):
             self.remaining_water_litres[point_name] = self.available_water_litres[point_name]
             self.requested_water_litres[point_name] = 0.0
 
-        # 2. Every group decides before any group collects water.
-        self.groups.do("choose_water_point")  # Mesa: do() runs the rule once for every group.
-
-        # 3. The groups take water in a random order.
-        # Mesa: shuffle_do runs the rule in a new random order each step. This means
-        # the first group to collect water changes at random between steps.
-        self.groups.shuffle_do("collect_water")
-
+        if self.use_distributors:
+            self.run_distributor_allocation()
+        else:
+            self.groups.do("choose_water_point")
+            self.groups.shuffle_do("collect_water")
         # 4. Once a day, the groups learn from their contacts.
         # After each full day, elapsed_days is a whole number, such as 1.0 or 2.0.
         # The call is_integer() then returns True.
