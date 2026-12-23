@@ -85,6 +85,24 @@ class ResidentGroup(CellAgent):
         self.home_water_litres = 0.0  # The homes receive this many litres from the pipes.
         self.collected_water_litres = 0.0  # The group collects this many litres at a public point.
         self.unmet_water_litres = 0.0  # The group still needs this many litres after collection.
+                # Household water storage
+        self.water_at_home_litres = 0.0
+        self.storage_capacity_litres = (
+            self.population * model.storage_capacity_litres_per_person
+        )
+        self.stored_water_litres = (
+            self.population * model.initial_storage_litres_per_person
+        )
+        self.consumed_water_litres = 0.0
+
+        # Water requests and allocation
+        self.requested_water_litres = 0.0
+        self.allowed_water_litres = 0.0
+        self.remaining_request_litres = 0.0
+        self.received_this_tick_litres = 0.0
+
+        # Water points already attempted
+        self.attempted_water_points = set()
 
         # A group knows at most one water point. It starts with the nearest point it can
         # reach on foot, or None if no point is within walking distance.
@@ -103,6 +121,15 @@ class ResidentGroup(CellAgent):
     def learn_from_contacts(self):
         """Learn about a water point from a contact if the group does not know one."""
         agent_functions.learn_from_contacts(self)
+
+    def check_home_water(self):
+        agent_functions.check_home_water(self)
+
+    def request_water(self):
+        agent_functions.request_water(self)
+
+    def finish_visit(self):
+        agent_functions.finish_visit(self)    
 
 
 # =========================================================================================
@@ -127,3 +154,59 @@ class Municipality(Agent):
     def observe_city(self):
         """Record the share of groups without a known water point at the end of the step."""
         agent_functions.observe_city(self)
+
+class WaterAgent(Agent):
+    """Manage water allocation at one public water point."""
+
+    def __init__(self, model, water_point):
+        super().__init__(model)
+
+        # Water point assigned to this distributor
+        self.water_point = water_point
+
+        # Resident groups requesting water
+        self.queue = []
+
+        # Groups asking to be redirected here
+        self.incoming_requests = []
+
+        # Groups that could not receive their full permitted water
+        self.unserved_groups = []
+
+        # Water supply at the point
+        self.initial_flow_litres_per_hour = None
+        self.current_flow_litres_per_hour = 0.0
+        self.available_water_litres = 0.0
+        self.remaining_water_litres = 0.0
+
+        # Population and demand
+        self.people_in_queue = 0.0
+        self.people_accommodated = 0.0
+        self.total_requested_water_litres = 0.0
+        self.total_allowed_water_litres = 0.0
+
+        # Municipal allocation policy
+        self.collection_limit_litres_per_person = 0.0
+
+        # Water demand that remains unserved
+        self.unmet_demand_litres = 0.0
+
+    
+    def start_tick(self, flow):
+        """Read water supply and reset the distributor for the tick."""
+        agent_functions.start_distributor_tick(self, flow)
+
+    def prepare_queue(self):
+        """Calculate demand and apply the municipal policy."""
+        agent_functions.prepare_queue(self)
+
+    def allocate_locally(self):
+        """Allocate water to resident groups at this point."""
+        agent_functions.allocate_locally(self)
+
+    def redirect_unserved(self):
+        """Ask other distributors to accept unserved groups."""
+        agent_functions.redirect_unserved(self)
+
+    def accept_group(self, group):
+        return agent_functions.accept_group(self, group)
