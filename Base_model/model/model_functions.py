@@ -1,7 +1,6 @@
 """
 The set-up steps and helpers of the model.
 
-
 This file defines the longer set-up tasks and calculations used by WaterAccessModel
 in model.py. Keeping them here lets model.py show the parameters, set-up order and step
 sequence. Edit these functions to change how groups are created and linked, or which
@@ -26,7 +25,7 @@ import networkx as nx  # NetworkX creates the social network.
 
 from mesa.datacollection import DataCollector  # Mesa: DataCollector records results in tables.
 
-from model.agents import ResidentGroup  # ResidentGroup is the agent defined in agents.py.
+from model.agents import ResidentGroup, WaterAgent
 
 
 def check_parameters(model):
@@ -51,8 +50,10 @@ def check_parameters(model):
         raise ValueError("water_points_per_district must be a whole number of 1 or more.")
     # A switch must be True or False. The text "False" would count as True.
     for parameter_name, value in (
-        ("share_information", model.share_information),
-        ("collect_group_data", model.collect_group_data),
+    ("share_information", model.share_information),
+    ("collect_group_data", model.collect_group_data),
+    ("use_distributors", model.use_distributors),
+    ("prioritise_elderly", model.prioritise_elderly),
     ):
         if not isinstance(value, bool):
             raise ValueError(f"{parameter_name} must be True or False.")
@@ -62,6 +63,30 @@ def check_parameters(model):
         total_fraction += model.profiles[profile_name]["fraction"]
     if abs(total_fraction - 1) > 0.000001:
         raise ValueError("profiles must have fractions that add up to 1.")
+    
+    # Check municipal allocation policy
+    if model.distribution_policy not in (1, 2):
+        raise ValueError("distribution_policy must be 1 or 2.")
+
+    # Check household storage parameters
+    if model.storage_capacity_litres_per_person < 0:
+        raise ValueError("Storage capacity cannot be negative.")
+
+    if not (
+        0 <= model.initial_storage_litres_per_person
+        <= model.storage_capacity_litres_per_person
+    ):
+        raise ValueError(
+            "Initial storage must be between 0 and storage capacity."
+        )
+
+    # Policy 2 requires the flow allocation lookup table
+    if model.use_distributors and model.distribution_policy == 2:
+        if not model.flow_allocation_table:
+            raise ValueError(
+                "Policy 2 requires a flow_allocation_table."
+            )
+
 
 
 def create_groups(model):
@@ -225,3 +250,9 @@ def open_water_point(model, junction_name):
         distance_m = model.infrastructure.distance_m(group.home_junction, junction_name)
         if distance_m <= group.walking_distance_m:
             group.reachable_point_distances_m[junction_name] = distance_m
+                # Create a WaterAgent for the new water point
+        if junction_name not in model.distributors:
+            model.distributors[junction_name] = WaterAgent(
+                model, junction_name
+            )
+
